@@ -1,7 +1,9 @@
 {
     "name": "mongdch/mon-captcha",
     "description": "The PHP Captcha Library",
-    "keywords": ["captcha"],
+    "keywords": [
+        "captcha"
+    ],
     "homepage": "http://gdmon.com/",
     "license": "MIT",
     "authors": [
@@ -13,7 +15,8 @@
         }
     ],
     "require": {
-        "php": ">=7.2.0"
+        "php": ">=7.4.0",
+        "ext-gd": "*"
     },
     "autoload": {
         "psr-4": {

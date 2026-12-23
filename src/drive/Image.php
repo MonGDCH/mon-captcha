@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace mon\captcha\drive;
 
+use RuntimeException;
 use mon\captcha\CaptchaInfo;
 use mon\captcha\CaptchaDrive;
 
@@ -54,6 +55,13 @@ class Image implements CaptchaDrive
      * @var integer
      */
     protected $_color;
+
+    /**
+     * 验证码字体颜色 RGB 值
+     *
+     * @var array
+     */
+    protected $_colorRgb = [0, 0, 0];
 
     /**
      * 构造方法
@@ -131,11 +139,15 @@ class Image implements CaptchaDrive
             $this->imageH = $this->fontSize * 2.5;
         }
         // 建立一幅 $this->imageW x $this->imageH 的图像
-        $this->_img = imagecreate(intval($this->imageW), intval($this->imageH));
+        // 无 FreeType 时使用真彩色画布，便于图集字形按透明通道混合
+        $this->_img = $this->isTtfSupported()
+            ? imagecreate(intval($this->imageW), intval($this->imageH))
+            : imagecreatetruecolor(intval($this->imageW), intval($this->imageH));
         // 设置背景
-        imagecolorallocate($this->_img, $this->bg[0], $this->bg[1], $this->bg[2]);
+        imagefill($this->_img, 0, 0, imagecolorallocate($this->_img, $this->bg[0], $this->bg[1], $this->bg[2]));
         // 验证码字体随机颜色
-        $this->_color = imagecolorallocate($this->_img, mt_rand(1, 150), mt_rand(1, 150), mt_rand(1, 150));
+        $this->_colorRgb = [mt_rand(1, 150), mt_rand(1, 150), mt_rand(1, 150)];
+        $this->_color = imagecolorallocate($this->_img, $this->_colorRgb[0], $this->_colorRgb[1], $this->_colorRgb[2]);
         // 设置字体
         if (empty($this->font)) {
             $this->font = $this->getFont();
@@ -160,7 +172,7 @@ class Image implements CaptchaDrive
                 for ($i = 0; $i < $length; $i++) {
                     $code[$i] = $this->enSet[mt_rand(0, strlen($this->enSet) - 1)];
                     $codeNX += mt_rand(intval($this->fontSize * 1.2), intval($this->fontSize * 1.6));
-                    imagettftext($this->_img, $this->fontSize, mt_rand(-40, 40), $codeNX, intval($this->fontSize * 1.6), $this->_color, $this->font, $code[$i]);
+                    $this->drawChar($this->fontSize, mt_rand(-40, 40), $codeNX, intval($this->fontSize * 1.6), $code[$i]);
                 }
                 break;
             case 'num':
@@ -168,7 +180,7 @@ class Image implements CaptchaDrive
                 for ($i = 0; $i < $length; $i++) {
                     $code[$i] = $this->numSet[mt_rand(0, strlen($this->numSet) - 1)];
                     $codeNX += mt_rand(intval($this->fontSize * 1.2), intval($this->fontSize * 1.6));
-                    imagettftext($this->_img, $this->fontSize, mt_rand(-40, 40), $codeNX, intval($this->fontSize * 1.6), $this->_color, $this->font, $code[$i]);
+                    $this->drawChar($this->fontSize, mt_rand(-40, 40), $codeNX, intval($this->fontSize * 1.6), $code[$i]);
                 }
                 break;
             case 'calcul':
@@ -182,7 +194,7 @@ class Image implements CaptchaDrive
                     $code = [$num1 + $num2];
                     $expression = $num1 . '+' . $num2 . '=';
                 }
-                imagettftext($this->_img, $this->fontSize * 1.2, 0, $this->fontSize, $this->fontSize + mt_rand(15, 30), $this->_color, $this->font, $expression);
+                $this->drawChar($this->fontSize * 1.2, 0, $this->fontSize, $this->fontSize + mt_rand(15, 30), $expression);
                 break;
             case 'scalar':
             default:
@@ -191,7 +203,7 @@ class Image implements CaptchaDrive
                 for ($i = 0; $i < $length; $i++) {
                     $code[$i] = $codeSet[mt_rand(0, strlen($codeSet) - 1)];
                     $codeNX += mt_rand(intval($this->fontSize * 1.2), intval($this->fontSize * 1.6));
-                    imagettftext($this->_img, $this->fontSize, mt_rand(-40, 40), $codeNX, intval($this->fontSize * 1.6), $this->_color, $this->font, $code[$i]);
+                    $this->drawChar($this->fontSize, mt_rand(-40, 40), $codeNX, intval($this->fontSize * 1.6), $code[$i]);
                 }
                 break;
         }
@@ -334,5 +346,143 @@ class Image implements CaptchaDrive
                 }
             }
         }
+    }
+
+    /**
+     * 是否支持 FreeType 字体渲染
+     *
+     * @return boolean
+     */
+    protected function isTtfSupported(): bool
+    {
+        return function_exists('imagettftext');
+    }
+
+    /**
+     * 绘制单个字符
+     *
+     * 优先使用 FreeType 渲染 TTF，环境未编译 FreeType 时降级为内置字形图集
+     *
+     * @param float $fontSize 字号
+     * @param integer $angle  旋转角度
+     * @param integer $x      起始横坐标
+     * @param integer $y      基线纵坐标
+     * @param string $text    字符
+     * @return void
+     */
+    protected function drawChar(float $fontSize, int $angle, int $x, int $y, string $text): void
+    {
+        if ($this->isTtfSupported()) {
+            imagettftext($this->_img, $fontSize, $angle, $x, $y, $this->_color, $this->font, $text);
+            return;
+        }
+
+        // 图集模式按字符逐个绘制，并按字形宽度推进
+        $offset = 0;
+        $length = strlen($text);
+        for ($i = 0; $i < $length; $i++) {
+            $offset += $this->drawAtlasChar($fontSize, $angle, (int) round($x + $offset), $y, $text[$i]);
+        }
+    }
+
+    /**
+     * 使用字形图集绘制字符
+     *
+     * @param float $fontSize 字号
+     * @param integer $angle  旋转角度
+     * @param integer $x      起始横坐标
+     * @param integer $y      基线纵坐标
+     * @param string $text    字符
+     * @throws RuntimeException
+     * @return float 字符推进宽度
+     */
+    protected function drawAtlasChar(float $fontSize, int $angle, int $x, int $y, string $text): float
+    {
+        // 空格无需绘制
+        if ($text === ' ') {
+            return $fontSize * 0.3;
+        }
+
+        $atlas = $this->getAtlas();
+        if ($atlas === null) {
+            throw new RuntimeException('当前 GD 未开启 FreeType 支持，且字形图集文件缺失');
+        }
+
+        [$atlasImg, $meta] = $atlas;
+        $key = (string) ord($text);
+        if (!isset($meta['chars'][$key])) {
+            throw new RuntimeException('字形图集不支持字符：0x' . bin2hex($text));
+        }
+
+        [$sx, $sy, $sw, $sh, $offsetX, $offsetY] = $meta['chars'][$key];
+        if ($sw < 1 || $sh < 1) {
+            return $fontSize * 0.3;
+        }
+
+        $scale = $fontSize / $meta['fontSize'];
+        $width = max(1, (int) round($sw * $scale));
+        $height = max(1, (int) round($sh * $scale));
+
+        $tile = imagecreatetruecolor($width, $height);
+        imagealphablending($tile, false);
+        imagesavealpha($tile, true);
+        $transparent = imagecolorallocatealpha($tile, 0, 0, 0, 127);
+        imagefill($tile, 0, 0, $transparent);
+        imagecopyresampled($tile, $atlasImg, 0, 0, $sx, $sy, $width, $height, $sw, $sh);
+
+        // 图集使用黑色字形，这里叠加目标颜色
+        imagefilter($tile, IMG_FILTER_COLORIZE, $this->_colorRgb[0], $this->_colorRgb[1], $this->_colorRgb[2]);
+
+        if ($angle % 360 !== 0) {
+            $rotated = imagerotate($tile, $angle, imagecolorallocatealpha($tile, 0, 0, 0, 127));
+            if ($rotated !== false) {
+                imagedestroy($tile);
+                $tile = $rotated;
+                imagesavealpha($tile, true);
+            }
+        }
+
+        imagealphablending($this->_img, true);
+        imagecopy(
+            $this->_img,
+            $tile,
+            (int) round($x - $offsetX * $scale),
+            (int) round($y - $offsetY * $scale),
+            0,
+            0,
+            imagesx($tile),
+            imagesy($tile)
+        );
+        imagedestroy($tile);
+
+        // 推进宽度取字形宽度，并留一点字间距
+        return $sw * $scale + max(1, $fontSize * 0.06);
+    }
+
+    /**
+     * 加载字形图集
+     *
+     * @return array|null [图集资源, 索引信息]
+     */
+    protected function getAtlas(): ?array
+    {
+        static $atlas = null;
+        if ($atlas !== null) {
+            return $atlas;
+        }
+
+        $png = dirname(__DIR__) . '/ttf/glyphs.png';
+        $metaFile = dirname(__DIR__) . '/ttf/glyphs.json';
+        if (!is_file($png) || !is_file($metaFile)) {
+            return null;
+        }
+
+        $img = @imagecreatefrompng($png);
+        $meta = json_decode((string) file_get_contents($metaFile), true);
+        if ($img === false || !is_array($meta) || empty($meta['chars'])) {
+            return null;
+        }
+
+        return $atlas = [$img, $meta];
     }
 }

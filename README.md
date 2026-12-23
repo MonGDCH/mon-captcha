@@ -12,6 +12,14 @@ composer require mongdch/mon-captcha
 ```
 
 
+#### 环境要求
+
+- PHP >= 7.4
+- GD 扩展
+- GD 未编译 FreeType（如部分 static-php 精简构建）时，自动降级使用内置字形图集 `src/ttf/glyphs.png` 绘制字符，覆盖可打印 ASCII；
+  修改字体或字符集后执行 `php example/generate_glyphs.php` 重新生成图集
+
+
 #### 版本
 
 ##### 1.3.0
